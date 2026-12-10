@@ -1,5 +1,5 @@
 // App shell cache only. Case data is never cached on devices.
-const VERSION = "sg-v1";
+const VERSION = "sg-v2";
 const SHELL = ["./", "index.html", "config.js", "manifest.webmanifest", "assets/css/app.css", "assets/js/app.js", "assets/js/i18n.js", "assets/js/courses.js", "assets/js/offline.js", "assets/icon.svg"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
