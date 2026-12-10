@@ -789,17 +789,41 @@ async function userSave(req, env, u) {
 }
 async function platformInst(req, env, u) {
   if (!u.isAdmin) throw new HttpError(403, "Platform admins only");
-  if (req.method === "GET") return { institutions: (await env.DB.prepare("SELECT i.id, i.name, i.code, i.state, i.tier, i.created_at, (SELECT COUNT(*) FROM users WHERE inst_id = i.id) users FROM inst i ORDER BY created_at DESC").all()).results };
+  if (req.method === "GET") return { institutions: (await env.DB.prepare("SELECT i.id, i.name, i.code, i.state, i.tier, i.created_at, (SELECT COUNT(*) FROM users WHERE inst_id = i.id) users, (SELECT COUNT(*) FROM cases WHERE inst_id = i.id) + (SELECT COUNT(*) FROM roster WHERE inst_id = i.id) + (SELECT COUNT(*) FROM visitors WHERE inst_id = i.id) + (SELECT COUNT(*) FROM coc WHERE inst_id = i.id) + (SELECT COUNT(*) FROM users WHERE inst_id = i.id AND last_login IS NOT NULL) used FROM inst i ORDER BY created_at DESC").all()).results };
   const b = await readJson(req);
   if (!str(b.name, 200) || !STATES[b.state] || !["basic", "senior", "tertiary", "mixed"].includes(b.tier)) throw new HttpError(400, "Enter the name, state and level.");
   const email = str(b.headEmail, 200).toLowerCase(); if (!/@/.test(email)) throw new HttpError(400, "Enter the Head's email.");
+  const cpo = str(b.cpoEmail, 200).toLowerCase();
+  if (cpo && !/@/.test(cpo)) throw new HttpError(400, "Check the Child Protection Officer's email.");
+  if (cpo && cpo === email) throw new HttpError(400, "The Child Protection Officer must be a different person from the Head. Leave the CPO blank for now; the Head can add them later in Settings.");
+  const name = str(b.name, 200);
+  if (await env.DB.prepare("SELECT 1 FROM inst WHERE lower(name) = lower(?) AND state = ?").bind(name, b.state).first()) throw new HttpError(409, "A school with this name already exists in this state. Check the list below.");
   const id = rid(8); let c; for (let i = 0; i < 5; i++) { c = code(6); if (!await env.DB.prepare("SELECT 1 FROM inst WHERE code = ?").bind(c).first()) break; }
-  await env.DB.prepare("INSERT INTO inst (id, name, code, state, lga, tier, settings, created_at) VALUES (?, ?, ?, ?, ?, ?, '{}', ?)").bind(id, str(b.name, 200), c, b.state, str(b.lga, 80), b.tier, now()).run();
-  await env.DB.prepare("INSERT INTO users (id, inst_id, email, name, role, created_at) VALUES (?, ?, ?, ?, 'head', ?)").bind(rid(8), id, email, str(b.headName, 120), now()).run();
-  if (str(b.cpoEmail, 200)) await env.DB.prepare("INSERT INTO users (id, inst_id, email, name, role, created_at) VALUES (?, ?, ?, ?, 'cpo', ?)").bind(rid(8), id, str(b.cpoEmail, 200).toLowerCase(), str(b.cpoName, 120), now()).run();
+  const stmts = [
+    env.DB.prepare("INSERT INTO inst (id, name, code, state, lga, tier, settings, created_at) VALUES (?, ?, ?, ?, ?, ?, '{}', ?)").bind(id, name, c, b.state, str(b.lga, 80), b.tier, now()),
+    env.DB.prepare("INSERT INTO users (id, inst_id, email, name, role, created_at) VALUES (?, ?, ?, ?, 'head', ?)").bind(rid(8), id, email, str(b.headName, 120), now()) ];
+  if (cpo) stmts.push(env.DB.prepare("INSERT INTO users (id, inst_id, email, name, role, created_at) VALUES (?, ?, ?, ?, 'cpo', ?)").bind(rid(8), id, cpo, str(b.cpoName, 120), now()));
+  await env.DB.batch(stmts);   // all or nothing: no half-created schools
   await audit(env, { actor: u.email, role: "platform", inst: id }, "inst.create", c);
-  await mail(env, email, "Your school is set up on SafeGuard", `${str(b.name, 200)} is now on SafeGuard. Your Speak Up code is ${c}. Sign in with this email at ${env.SITE_URL || ""} to add staff and your Child Protection Officer.`);
+  await mail(env, email, "Your school is set up on SafeGuard", `${name} is now on SafeGuard. Your Speak Up code is ${c}. Sign in with this email at ${env.SITE_URL || ""} to add staff and your Child Protection Officer.`);
   return { ok: true, id, code: c };
+}
+// Remove a school that was set up by mistake. Only possible while it has never been used: no case, staff roster,
+// visitor, Code of Conduct record or sign-in. Anything with records can never be removed this way. The audit log keeps the removal.
+async function platformInstRemove(env, u, id) {
+  if (!u.isAdmin) throw new HttpError(403, "Platform admins only");
+  const i = await env.DB.prepare("SELECT id, name, code FROM inst WHERE id = ?").bind(id).first();
+  if (!i) throw new HttpError(404, "Not found");
+  const used = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM cases WHERE inst_id = ?1) + (SELECT COUNT(*) FROM roster WHERE inst_id = ?1) + (SELECT COUNT(*) FROM visitors WHERE inst_id = ?1) + (SELECT COUNT(*) FROM coc WHERE inst_id = ?1) + (SELECT COUNT(*) FROM users WHERE inst_id = ?1 AND last_login IS NOT NULL) n").bind(id).first();
+  if (used?.n) throw new HttpError(409, "This school has been used, so it cannot be removed.");
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE inst_id = ?)").bind(id),
+    env.DB.prepare("DELETE FROM users WHERE inst_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM checklist WHERE inst_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM directory WHERE inst_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM inst WHERE id = ?").bind(id) ]);
+  await audit(env, { actor: u.email, role: "platform", inst: id }, "inst.remove", `${i.code} ${i.name}`.slice(0, 200));
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------- HTTP
@@ -851,6 +875,7 @@ export default {
         const accounts = (await env.DB.prepare("SELECT u.id, u.role, i.name inst FROM users u LEFT JOIN inst i ON i.id = u.inst_id WHERE u.email = ? AND u.active = 1").bind(u.email).all()).results || [];
         return ok({ accounts: accounts.length > 1 ? accounts : undefined, user: { id: u.id, email: u.email, name: u.name, role: u.role, isAdmin: u.isAdmin, roleLabel: ROLES[u.role] || "Platform admin" }, inst: inst && { id: inst.id, name: inst.name, code: inst.code, state: inst.state, stateName: STATES[inst.state]?.name, tier: inst.tier }, rosterId: r?.id || null, vault: !!env.VAULT_KEY }); }
       if (path === "/platform/institutions") return ok(await platformInst(req, env, u));
+      if ((m = path.match(/^\/platform\/institutions\/([a-z0-9]{4,16})$/i)) && M === "DELETE") return ok(await platformInstRemove(env, u, m[1]));
       if (!u.inst_id) throw new HttpError(403, "Platform admins cannot open school records.");
       if (path === "/cases" && M === "POST") { const b = await readJson(req); const inst = await instOf(env, u.inst_id); return ok(await createCase(env, inst, b, { channel: b.offline ? "offline" : "web", reporter: u.id, user: u })); }
       if (path === "/cases" && M === "GET") return ok(await listCases(env, u, url));
