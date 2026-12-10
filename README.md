@@ -17,7 +17,7 @@ By the British School of Outdoor Education. It works with the CPD platform at tr
 | CPD integration (loops 1–4) | 1: staff readiness badges, combining Code of Conduct, required micro-courses and trcncpd.com certificates. 2: patterns (e.g. 2+ corporal-punishment reports in 30 days) automatically assign a 5-minute refresher to all staff. 3: guidance in the form for each concern type. 4: an inspection dossier for the MoE, SUBEB, NSSEC or NBTE. |
 
 ## Architecture
-- `index.html` + `assets/`: the phone app, a static PWA on GitHub Pages.
+- `index.html` + `assets/`: the phone app. It is served at https://safeguard.bsoedu.org (GitHub Pages) and by the Worker itself at https://safeguard-api.john-180.workers.dev.
 - `worker/src/`: the API (Cloudflare Worker + D1). `tools/bundle.sh` builds `dist/worker.js`, which is pasted into the Cloudflare editor.
 - The safeguarding database is separate from the CPD platform. It reaches the CPD Worker (`trcn-ai-tutor`) only through a Cloudflare **service binding** named `CPD`, which is used for email and certificate status. No shared secrets.
 
