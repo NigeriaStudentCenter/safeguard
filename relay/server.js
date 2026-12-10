@@ -1,4 +1,4 @@
-// SafeGuard relay — runs on Azure App Service at api.safeguard.bsoedu.org.
+// bsoedu.org relay — runs on Azure App Service (SafeGuard, TeacherCPD). SAFEGUARD_UPSTREAM names the Worker it forwards to.
 // Passes every request to the SafeGuard Worker unchanged, so networks that cannot reach workers.dev still work.
 // It stores and logs nothing about requests. The user's address is passed on (signed with RELAY_SECRET) only for rate limiting.
 "use strict";
