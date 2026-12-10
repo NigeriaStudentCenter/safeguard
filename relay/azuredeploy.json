@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "siteName": { "type": "string", "defaultValue": "safeguard-relay-bsoedu" },
+    "planName": { "type": "string", "defaultValue": "estatecopilot-plan" }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Web/sites", "apiVersion": "2022-09-01", "name": "[parameters('siteName')]",
+      "location": "[resourceGroup().location]", "kind": "app,linux",
+      "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', parameters('planName'))]",
+        "httpsOnly": true,
+        "siteConfig": {
+          "linuxFxVersion": "NODE|22-lts", "appCommandLine": "node relay/server.js",
+          "alwaysOn": true, "ftpsState": "Disabled", "minTlsVersion": "1.2", "http20Enabled": true,
+          "appSettings": [
+            { "name": "SCM_DO_BUILD_DURING_DEPLOYMENT", "value": "false" },
+            { "name": "SAFEGUARD_UPSTREAM", "value": "https://safeguard-api.john-180.workers.dev" }
+          ]
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Web/sites/sourcecontrols", "apiVersion": "2022-09-01", "name": "[concat(parameters('siteName'), '/web')]",
+      "dependsOn": [ "[resourceId('Microsoft.Web/sites', parameters('siteName'))]" ],
+      "properties": { "repoUrl": "https://github.com/NigeriaStudentCenter/safeguard", "branch": "main", "isManualIntegration": true }
+    }
+  ]
+}
