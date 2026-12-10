@@ -1,0 +1,2 @@
+{ "name": "SafeGuard: school safeguarding", "short_name": "SafeGuard", "start_url": "./#/", "scope": "./", "display": "standalone", "background_color": "#f6f4ef", "theme_color": "#0f3d3e",
+  "icons": [{ "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }] }
