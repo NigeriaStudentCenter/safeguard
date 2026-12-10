@@ -26,7 +26,7 @@ http.createServer((req, res) => {
     const headers = {};
     for (const h of PASS) if (req.headers[h]) headers[h] = req.headers[h];
     if (SECRET) { headers["x-sg-relay"] = SECRET; headers["x-sg-client-ip"] = clientIp(req); }
-    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 30000);
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 90000);
     try {
       const r = await fetch(UPSTREAM + req.url, { method: req.method, headers, body: ["GET", "HEAD"].includes(req.method) ? undefined : Buffer.concat(chunks), redirect: "manual", signal: ac.signal });
       const out = {};
