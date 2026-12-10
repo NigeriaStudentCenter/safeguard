@@ -469,16 +469,20 @@ async function waWebhook(req, env, url) {
 const WA_CATS = [["1", "physical", "Someone is hurting a child"], ["2", "sexual", "Sexual abuse or harassment"], ["3", "bullying", "Bullying"], ["4", "staff", "A teacher/staff member did something wrong"], ["5", "security", "Danger or attack at school"], ["6", "neglect", "Child not cared for"], ["7", "other", "Something else"]];
 async function waFlow(env, from, text) {
   const ph = await pep(env, `phone:${from}`);
-  await rateLimit(env, `wa:${ph}`, 40, 3600);
   const row = await env.DB.prepare("SELECT state FROM wa WHERE phone_hash = ?").bind(ph).first();
   const s = JSON.parse(row?.state || "{}");
   const save = st => env.DB.prepare("INSERT INTO wa (phone_hash, state, updated_at) VALUES (?, ?, ?) ON CONFLICT(phone_hash) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at").bind(ph, JSON.stringify(st), now()).run();
   const t = text.toUpperCase();
-  if (!s.step || t === "MENU" || t === "HI" || t === "HELLO" || t === "START") {
+  // Shared number (WA_SHARED=true): the same WhatsApp number serves other services too, so SafeGuard only answers
+  // conversations that start with a SafeGuard keyword, and stays silent on everything else.
+  const shared = env.WA_SHARED === "true", start = /^(SAFEGUARD|SAFE GUARD|SPEAK ?UP|REPORT)\b/.test(t);
+  if (shared && !s.step && !start) return null;
+  await rateLimit(env, `wa:${ph}`, 40, 3600);
+  if (!s.step || start || (!shared && ["MENU", "HI", "HELLO", "START"].includes(t))) {
     await save({ step: "code" });
     return "SafeGuard: report a safeguarding concern safely.\nIf someone is in danger now, call 112.\n\nSend your school's Speak Up code (on the school poster). Send STOP at any time to cancel.";
   }
-  if (t === "STOP") { await save({}); return "Cancelled. Nothing was sent. Send HI to start again."; }
+  if (t === "STOP") { await save({}); return `Cancelled. Nothing was sent. Send ${shared ? "SAFEGUARD" : "HI"} to start again.`; }
   if (s.step === "code") {
     const inst = await env.DB.prepare("SELECT id, name FROM inst WHERE code = ?").bind(t).first();
     if (!inst) return "That code was not found. Check the poster and send it again, or send STOP.";
@@ -508,7 +512,7 @@ async function waFlow(env, from, text) {
     await save({});
     return `Thank you. Your report has been sent safely to the school's Child Protection Officer.\nYour code: ${r.track}\nYour PIN: ${r.pin}\nKeep them private. Use them on the Speak Up page to see replies. You can delete this chat now.`;
   }
-  await save({}); return "Send HI to start a report.";
+  await save({}); return `Send ${shared ? "SAFEGUARD" : "HI"} to start a report.`;
 }
 
 // ---------------------------------------------------------------- USSD (Africa's Talking; stateless: text is the full path)
