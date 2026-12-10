@@ -1,4 +1,4 @@
-// SafeGuard NG Worker (built 2026-12-10T11:31Z). Edit worker/src/*.js and assets/, then run tools/bundle.sh.
+// SafeGuard NG Worker (built 2026-12-10T11:43Z). Edit worker/src/*.js and assets/, then run tools/bundle.sh.
 // ======================================================================
 // Safeguarding rules: categories, triage tiers, agencies, legal references, states, national directory.
 // Facts that change (laws, contacts) carry a source and a "verify" flag. Schools confirm local contacts
@@ -652,11 +652,12 @@ async function waWebhook(req, env, url) {
   const sig = "sha256=" + hex(await crypto.subtle.sign("HMAC", key, enc.encode(raw)));
   if (sig !== req.headers.get("x-hub-signature-256")) return new Response("Bad signature", { status: 401 });
   const body = JSON.parse(raw || "{}");
+  let claimed = false;   // tells a forwarding system (shared number) whether SafeGuard took the conversation
   for (const e of body.entry || []) for (const ch of e.changes || []) for (const m of ch.value?.messages || []) {
     const from = m.from, text = (m.text?.body || m.interactive?.list_reply?.id || m.interactive?.button_reply?.id || "").trim();
-    try { const reply = await waFlow(env, from, text); if (reply) await waText(env, from, reply); } catch (err) { console.error("waflow", err.message); }
+    try { const reply = await waFlow(env, from, text); if (reply !== null) { claimed = true; if (reply) await waText(env, from, reply); } } catch (err) { console.error("waflow", err.message); }
   }
-  return new Response("ok");
+  return new Response(JSON.stringify({ claimed }), { headers: { "content-type": "application/json" } });
 }
 const WA_CATS = [["1", "physical", "Someone is hurting a child"], ["2", "sexual", "Sexual abuse or harassment"], ["3", "bullying", "Bullying"], ["4", "staff", "A teacher/staff member did something wrong"], ["5", "security", "Danger or attack at school"], ["6", "neglect", "Child not cared for"], ["7", "other", "Something else"]];
 async function waFlow(env, from, text) {
@@ -666,8 +667,8 @@ async function waFlow(env, from, text) {
   const save = st => env.DB.prepare("INSERT INTO wa (phone_hash, state, updated_at) VALUES (?, ?, ?) ON CONFLICT(phone_hash) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at").bind(ph, JSON.stringify(st), now()).run();
   const t = text.toUpperCase();
   // Shared number (WA_SHARED=true): the same WhatsApp number serves other services too, so SafeGuard only answers
-  // conversations that start with a SafeGuard keyword, and stays silent on everything else.
-  const shared = env.WA_SHARED === "true", start = /^(SAFEGUARD|SAFE GUARD|SPEAK ?UP|REPORT)\b/.test(t);
+  // conversations that start with SAFEGUARD or SPEAK UP (not REPORT: EstateCopilot tenants use that word), and stays silent on everything else.
+  const shared = env.WA_SHARED === "true", start = /^(SAFEGUARD|SAFE GUARD|SPEAK ?UP)\b/.test(t);
   if (shared && !s.step && !start) return null;
   await rateLimit(env, `wa:${ph}`, 40, 3600);
   if (!s.step || start || (!shared && ["MENU", "HI", "HELLO", "START"].includes(t))) {
