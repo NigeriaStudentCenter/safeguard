@@ -791,9 +791,15 @@ async function platformInst(req, env, u) {
 function cors(req, env) {
   const o = req.headers.get("origin") || "";
   const allowed = String(env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
-  const ok = !o || allowed.includes(o) || (env.DEV_SHOW_CODE === "true" && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(o));
+  const ok = !o || o === new URL(req.url).origin || allowed.includes(o) || (env.DEV_SHOW_CODE === "true" && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(o));
   return { ok, headers: { "Access-Control-Allow-Origin": ok && o ? o : allowed[0] || "*", "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS", "Access-Control-Allow-Headers": "content-type, authorization", "Access-Control-Max-Age": "86400", Vary: "Origin",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" } };
+}
+// The app itself is served from this Worker (same address as the API), with strict security headers.
+const CSP = "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+function asset(a, path) {
+  return new Response(a.b, { headers: { "content-type": a.t, "cache-control": path === "/sw.js" || path === "/" || path.endsWith(".html") ? "no-cache" : "public, max-age=300",
+    "content-security-policy": CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "permissions-policy": "geolocation=(), microphone=(), camera=(self)", "strict-transport-security": "max-age=31536000" } });
 }
 export default {
   async fetch(req, env, ctx) {
@@ -802,6 +808,7 @@ export default {
     const ok = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...c.headers, "content-type": "application/json" } });
     if (M === "OPTIONS") return new Response(null, { status: 204, headers: c.headers });
     try {
+      if (M === "GET" && typeof ASSETS !== "undefined") { const a = ASSETS[path === "/" ? "/index.html" : path]; if (a) return asset(a, path); }
       if (path === "/health") return ok({ ok: true, vault: !!env.VAULT_KEY, db: !!env.DB, cpd: !!env.CPD, whatsapp: !!(env.WA_TOKEN && env.WA_APP_SECRET), ussd: !!env.USSD_PATH_TOKEN, sms: !!env.AT_API_KEY });
       await ensureSchema(env);
       if (path === "/wa") return await waWebhook(req, env, url);
@@ -818,9 +825,16 @@ export default {
       if (path === "/auth/verify" && M === "POST") { await rateLimit(env, `av:${ip}`, 30, 3600); return ok(await authVerify(req, env)); }
 
       const u = await currentUser(req, env);
+      if (path === "/auth/switch" && M === "POST") {   // same person, another institution (e.g. a proprietor of several schools)
+        const b = await readJson(req); const to = await env.DB.prepare("SELECT * FROM users WHERE id = ? AND email = ? AND active = 1").bind(str(b.userId, 40), u.email).first();
+        if (!to) throw new HttpError(404, "Account not found");
+        await env.DB.prepare("UPDATE sessions SET user_id = ? WHERE hash = ?").bind(to.id, await sha256((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""))).run();
+        await audit(env, ctxOf(to), "auth.switch"); return ok({ ok: true });
+      }
       if (path === "/auth/logout" && M === "POST") { await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND hash = ?").bind(u.id, await sha256((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""))).run(); return ok({ ok: true }); }
       if (path === "/me") { const inst = u.inst_id ? await instOf(env, u.inst_id) : null; const r = u.inst_id ? await myRoster(env, u) : null;
-        return ok({ user: { id: u.id, email: u.email, name: u.name, role: u.role, isAdmin: u.isAdmin, roleLabel: ROLES[u.role] || "Platform admin" }, inst: inst && { id: inst.id, name: inst.name, code: inst.code, state: inst.state, stateName: STATES[inst.state]?.name, tier: inst.tier }, rosterId: r?.id || null, vault: !!env.VAULT_KEY }); }
+        const accounts = (await env.DB.prepare("SELECT u.id, u.role, i.name inst FROM users u LEFT JOIN inst i ON i.id = u.inst_id WHERE u.email = ? AND u.active = 1").bind(u.email).all()).results || [];
+        return ok({ accounts: accounts.length > 1 ? accounts : undefined, user: { id: u.id, email: u.email, name: u.name, role: u.role, isAdmin: u.isAdmin, roleLabel: ROLES[u.role] || "Platform admin" }, inst: inst && { id: inst.id, name: inst.name, code: inst.code, state: inst.state, stateName: STATES[inst.state]?.name, tier: inst.tier }, rosterId: r?.id || null, vault: !!env.VAULT_KEY }); }
       if (path === "/platform/institutions") return ok(await platformInst(req, env, u));
       if (!u.inst_id) throw new HttpError(403, "Platform admins cannot open school records.");
       if (path === "/cases" && M === "POST") { const b = await readJson(req); const inst = await instOf(env, u.inst_id); return ok(await createCase(env, inst, b, { channel: b.offline ? "offline" : "web", reporter: u.id, user: u })); }

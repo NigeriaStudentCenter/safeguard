@@ -188,6 +188,7 @@ async function home(el) {
   }
   const mine = r === "staff" || r === "security" || r === "committee" ? await api("GET", "/cases").catch(() => ({ cases: [] })) : null;
   el.innerHTML = `<h1>${esc(inst.name)}</h1><p class="muted">${esc(ME.user.roleLabel)} · ${esc(inst.stateName)} · Speak Up code <b>${esc(inst.code)}</b></p>
+    ${ME.accounts ? `<p class="small">Switch to: ${ME.accounts.filter(a => a.id !== ME.user.id).map(a => `<button class="btn btn-sm" data-switch="${a.id}">${esc(a.inst || "Platform")} (${esc(a.role)})</button>`).join(" ")}</p>` : ""}
     ${ME.vault ? "" : `<div class="card notice err">The vault key is not set yet, so concerns cannot be recorded. The platform administrator must add VAULT_KEY (see <a href="#/setup">setup</a>).</div>`}
     ${pend.length ? `<div class="card notice"><b>${pend.length} report(s) saved on this phone</b> will be sent when you are online.${pend.filter(p => p.error).map(p => `<p class="err small">${esc(p.label)}: ${esc(p.error)} <button class="btn btn-sm" data-retry>Try again</button></p>`).join("")}</div>` : ""}
     <div class="card big-cta"><a class="btn btn-primary btn-lg" href="#/report">⚑ Report a safeguarding concern</a><p class="small muted">Works without signal. Danger now? Call <a href="tel:112">112</a>.</p></div>
@@ -195,6 +196,7 @@ async function home(el) {
     ${mine ? `<div class="card"><h3>Concerns you reported</h3>${mine.cases.length ? `<table class="tbl"><tr><th>Ref</th><th>Date</th><th>Status</th></tr>${mine.cases.map(c => `<tr><td>${esc(c.ref)}</td><td>${day(c.created_at)}</td><td>${STATUS[c.status]}</td></tr>`).join("")}</table><p class="small muted">You can see the status only. The Child Protection Officer will contact you if they need more.</p>` : `<p class="muted">None.</p>`}</div>` : ""}
     ${ME.rosterId ? `<div class="card"><h3>Your training</h3><p><a href="#/learn">5-minute courses</a> · <a href="#/coc/${ME.rosterId}">Code of Conduct</a></p></div>` : ""}`;
   $$("[data-retry]").forEach(b => b.onclick = async () => { await sync(); route(); });
+  $$("[data-switch]").forEach(b => b.onclick = async () => { await api("POST", "/auth/switch", { userId: b.dataset.switch }); BASIS = null; await loadMe(); route(); });
 }
 
 // ---------------------------------------------------------------- report form (offline-capable)
@@ -357,8 +359,9 @@ async function packet(c, agency, basis) {
     <h2>5. Legal basis</h2><ul>${R.laws.map(l => `<li>${esc(l)}</li>`).join("")}</ul><p>Personal data is shared under the Nigeria Data Protection Act 2023 on the basis of: ${esc(M.bases[basis] || M.bases.legal)}. Share it only with people directly involved in protecting this child.</p>
     <h2>6. Request</h2><p>Please acknowledge receipt, give a reference number, and advise the school of the next steps. School safeguarding contact: ${esc(ME.user.name || "")} · ${esc(ME.user.email)}</p>
     <p style="margin-top:2.5em">Signed: ____________________ &nbsp; Name: ${esc(ME.user.name || "")} &nbsp; Date: ${day(new Date())}</p>
-    <p class="np"><button onclick="print()">Print / save as PDF</button></p></body></html>`);
+    <p class="np"><button id="pp">Print / save as PDF</button></p></body></html>`);
   w.document.close();
+  w.document.getElementById("pp").addEventListener("click", () => w.print());
 }
 
 // ---------------------------------------------------------------- staff, CoC, learning
@@ -447,7 +450,7 @@ async function directory(el) {
 async function dossier(el) {
   const d = await api("GET", "/dossier"); const M = await meta();
   const cat = d.stats.byCat.sort((a, b) => b.n - a.n), tot = cat.reduce((a, b) => a + b.n, 0);
-  el.innerHTML = `<div class="np row"><button class="btn btn-primary" onclick="print()">Print / save as PDF</button></div>
+  el.innerHTML = `<div class="np row"><button class="btn btn-primary" data-print>Print / save as PDF</button></div>
   <article class="dossier"><h1>School Safety &amp; Safeguarding Compliance Dossier</h1>
   <p><b>${esc(d.inst.name)}</b> · ${esc(d.inst.lga || "")} ${esc(d.inst.state)} · Level: ${esc(d.inst.tier)} · Generated ${fmt(d.generated)}</p>
   <p class="small muted">For the State Ministry of Education Quality Assurance, SUBEB, NSSEC, NBTE/NUC/NCCE. Contains no names of children or staff involved in cases.</p>
@@ -492,7 +495,7 @@ async function settings(el) {
   </div><div>
     <div class="card poster" id="poster"><h2>Speak Up</h2><p>Is someone hurting you or a friend? Tell us safely. You do not have to give your name.</p><div id="qr"></div><p class="small">${esc(link)}</p>
       <p><b>School code: ${esc(r.inst.code)}</b></p><p class="small">No internet? Dial the school's USSD code (ask the office) or WhatsApp the school's SafeGuard number.</p><p class="small"><b>Danger now: call 112</b></p></div>
-    <button class="btn" onclick="print()">Print poster</button>
+    <button class="btn" data-print>Print poster</button>
   </div></div>`;
   try { new window.QRCode($("#qr"), { text: link, width: 180, height: 180 }); } catch { $("#qr").textContent = ""; }
   $("#if").onsubmit = async e => { e.preventDefault(); const f = e.target; await api("PUT", "/settings", { name: f.name.value, lga: f.lga.value, address: f.address.value, phone: f.phone.value, alertNumbers: f.alerts.value.split(",").map(x => x.trim()).filter(Boolean), requiredCourses: $$("input[name=rc]:checked", f).map(x => x.value) }); toast("Saved", "good"); };
@@ -525,4 +528,5 @@ function setup(el) {
   await loadMe(); if (navigator.onLine) { meta().then(m => { if (m) try { localStorage.setItem("sg-meta", JSON.stringify(m)); } catch {} }); }
   await sync();
   addEventListener("hashchange", route); route();
+  document.addEventListener("click", e => { if (e.target.closest("[data-print]")) print(); });
 })();
