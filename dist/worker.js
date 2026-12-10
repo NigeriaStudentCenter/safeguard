@@ -1,4 +1,4 @@
-// SafeGuard NG Worker (built 2026-12-10T11:49Z). Edit worker/src/*.js and assets/, then run tools/bundle.sh.
+// SafeGuard NG Worker (built 2026-12-10T12:42Z). Edit worker/src/*.js and assets/, then run tools/bundle.sh.
 // ======================================================================
 // Safeguarding rules: categories, triage tiers, agencies, legal references, states, national directory.
 // Facts that change (laws, contacts) carry a source and a "verify" flag. Schools confirm local contacts
@@ -595,6 +595,16 @@ async function speakupInfo(env, codeIn) {
   if (!i) throw new HttpError(404, "School code not found. Check the code on your school's Speak Up poster.");
   return { name: i.name, state: i.state, tier: i.tier };
 }
+// Requests that come through the bsoedu.org relay (Azure) carry the user's address in x-sg-client-ip.
+// Trust it only when the relay proves itself with the shared RELAY_SECRET; otherwise use Cloudflare's own value.
+function clientIp(req, env) {
+  const cf = req.headers.get("CF-Connecting-IP") || "local", sec = env.RELAY_SECRET, got = req.headers.get("x-sg-relay") || "";
+  if (!sec || got.length !== sec.length) return cf;
+  let d = 0; for (let i = 0; i < sec.length; i++) d |= sec.charCodeAt(i) ^ got.charCodeAt(i);
+  const ip = (req.headers.get("x-sg-client-ip") || "").trim();
+  return d === 0 && /^[0-9a-fA-F:.]{3,45}$/.test(ip) ? ip : cf;
+}
+
 async function speakupCreate(env, codeIn, b, channel, ipKey) {
   await rateLimit(env, `su:${ipKey}`, 8, 3600);
   const inst = await env.DB.prepare("SELECT * FROM inst WHERE code = ?").bind(str(codeIn, 12).toUpperCase()).first();
@@ -1006,13 +1016,13 @@ export default {
     if (M === "OPTIONS") return new Response(null, { status: 204, headers: c.headers });
     try {
       if (M === "GET" && typeof ASSETS !== "undefined") { const a = ASSETS[path === "/" ? "/index.html" : path]; if (a) return asset(a, path); }
-      if (path === "/health") return ok({ ok: true, vault: !!env.VAULT_KEY, db: !!env.DB, cpd: !!env.CPD, whatsapp: !!(env.WA_TOKEN && env.WA_APP_SECRET), ussd: !!env.USSD_PATH_TOKEN, sms: !!env.AT_API_KEY });
+      if (path === "/health") return ok({ ok: true, vault: !!env.VAULT_KEY, db: !!env.DB, cpd: !!env.CPD, whatsapp: !!(env.WA_TOKEN && env.WA_APP_SECRET), ussd: !!env.USSD_PATH_TOKEN, sms: !!env.AT_API_KEY, relay: !!env.RELAY_SECRET });
       await ensureSchema(env);
       if (path === "/wa") return await waWebhook(req, env, url);
       if (env.USSD_PATH_TOKEN && path === `/ussd/${env.USSD_PATH_TOKEN}` && M === "POST") return await ussd(req, env);
       if (!c.ok) throw new HttpError(403, "Origin not allowed");
       if (path === "/meta") return ok(meta());
-      const ip = await pep(env, `ip:${req.headers.get("CF-Connecting-IP") || "local"}`);
+      const ip = await pep(env, `ip:${clientIp(req, env)}`);
       let m;
       if ((m = path.match(/^\/speakup\/([A-Z0-9]{4,12})$/i)) && M === "GET") return ok(await speakupInfo(env, m[1]));
       if ((m = path.match(/^\/speakup\/([A-Z0-9]{4,12})$/i)) && M === "POST") return ok(await speakupCreate(env, m[1], await readJson(req), "speakup", ip));
