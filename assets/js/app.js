@@ -494,7 +494,7 @@ async function settings(el) {
       <form id="uf" class="grid2"><label>Email<input name="email" type="email" required></label><label>Name<input name="name"></label><label>Phone (for WhatsApp reporting)<input name="phone"></label><label>Role<select name="role">${Object.entries(M.roles).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></label><label class="choice"><input type="checkbox" name="disable"> Disable this user</label><button class="btn">Add / update</button><span id="um" class="small"></span></form></div>
   </div><div>
     <div class="card poster" id="poster"><h2>Speak Up</h2><p>Is someone hurting you or a friend? Tell us safely. You do not have to give your name.</p><div id="qr"></div><p class="small">${esc(link)}</p>
-      <p><b>School code: ${esc(r.inst.code)}</b></p><p class="small">No internet? Dial the school's USSD code (ask the office) or WhatsApp the school's SafeGuard number.</p><p class="small"><b>Danger now: call 112</b></p></div>
+      <p><b>School code: ${esc(r.inst.code)}</b></p><p><b>Or WhatsApp +44 7514 327059</b><br><span class="small">Send <b>SAFEGUARD</b>, then your school code</span></p><p class="small"><b>Danger now: call 112</b></p></div>
     <button class="btn" data-print>Print poster</button>
   </div></div>`;
   try { new window.QRCode($("#qr"), { text: link, width: 180, height: 180 }); } catch { $("#qr").textContent = ""; }
